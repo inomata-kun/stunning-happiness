@@ -1,0 +1,38 @@
+name: Render video
+on: workflow_dispatch
+jobs:
+  part:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: unzip -q project.zip -d p
+      - run: cd p && npm ci --legacy-peer-deps && npx remotion browser ensure
+      - run: |
+          cd p
+          A=$(( ${{ matrix.n }} * 90 )); B=$(( A + 89 ))
+          npx remotion render src/index.tsx Short part.mp4 --frames=$A-$B --scale=1.3333333333333333 --props='{"dpr":1.3333333333333333,"silent":true}' --gl=swangle --concurrency=1 --muted --crf=17 --timeout=240000
+          mv part.mp4 part-$(printf %02d ${{ matrix.n }}).mp4
+      - uses: actions/upload-artifact@v4
+        with: { name: "part-${{ matrix.n }}", path: "p/part-*.mp4" }
+  join:
+    needs: part
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { pattern: part-*, path: parts, merge-multiple: true }
+      - run: |
+          sudo apt-get update && sudo apt-get install -y ffmpeg
+          pip install numpy soundfile
+          unzip -q project.zip -d p && mkdir -p p/out && (cd p && python3 sound.py)
+          for f in parts/part-*.mp4; do echo "file '$PWD/$f'"; done > list.txt
+          ffmpeg -f concat -safe 0 -i list.txt -i p/out/mix.wav -map 0:v -map 1:a -c:v copy -c:a aac -b:a 192k -shortest molasses_2k.mp4
+      - uses: actions/upload-artifact@v4
+        with: { name: final-video, path: molasses_2k.mp4 }
